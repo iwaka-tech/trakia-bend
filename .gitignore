@@ -1,0 +1,8 @@
+# CMake / Qt Creator
+build/
+build-*/
+out/
+dist/
+CMakeLists.txt.user*
+*.user
+.qtcreator/

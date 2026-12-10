@@ -1,0 +1,133 @@
+{
+    "schema_version": 1,
+    "_note": "Пример за Google AI Studio (OpenAI-съвместим ендпоинт). Имената и параметрите не са проверени с реален ключ - сравни с GET https://generativelanguage.googleapis.com/v1beta/openai/models. Цените са от каталога на OpenRouter към 2026-12-03.",
+    "provider": {
+        "name": "Google AI Studio",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key_env": "GEMINI_API_KEY",
+        "extra_headers": {}
+    },
+    "orchestration": {
+        "worker_timeout_ms": 10000,
+        "judge_timeout_ms": 30000,
+        "worker_max_tokens": 450,
+        "judge_max_tokens": 200,
+        "worker_temperature": 0.4,
+        "judge_temperature": 0.0,
+        "judge_response_format": "json_object",
+        "min_paragraph_chars": 25,
+        "max_paragraphs_per_worker": 4,
+        "drop_truncated_tail": true
+    },
+    "workers": [
+        {
+            "role": "facts",
+            "model": "gemini-2.5-flash-lite",
+            "input_price_per_m": 0.1,
+            "output_price_per_m": 0.4
+        },
+        {
+            "role": "examples",
+            "model": "gemini-3.1-flash-lite",
+            "input_price_per_m": 0.25,
+            "output_price_per_m": 1.5,
+            "extra_params": {
+                "reasoning_effort": "minimal"
+            }
+        },
+        {
+            "role": "risks",
+            "model": "gemini-2.5-flash-lite",
+            "input_price_per_m": 0.1,
+            "output_price_per_m": 0.4
+        }
+    ],
+    "judge": {
+        "model": "gemini-3-flash-preview",
+        "input_price_per_m": 0.5,
+        "output_price_per_m": 3.0,
+        "extra_params": {
+            "reasoning_effort": "minimal"
+        }
+    },
+    "router": {
+        "enabled": true,
+        "model_role": "facts",
+        "max_tokens": 150,
+        "timeout_ms": 6000,
+        "response_format": "json_schema"
+    },
+    "categories": {
+        "chat": {
+            "mode": "direct",
+            "workers": ["facts"],
+            "max_tokens": 200,
+            "timeout_ms": 8000,
+            "temperature": 0.7,
+            "search": "never"
+        },
+        "facts": {
+            "mode": "paragraphs",
+            "workers": ["facts", "examples", "risks"],
+            "search": "auto"
+        },
+        "code": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1500,
+            "timeout_ms": 30000,
+            "effort": ["none", "low", "medium"],
+            "search": "auto"
+        },
+        "math": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 2500,
+            "timeout_ms": 45000,
+            "effort": ["low", "medium", "high"],
+            "search": "auto"
+        },
+        "howto": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1200,
+            "timeout_ms": 25000,
+            "search": "auto"
+        },
+        "writing": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1200,
+            "timeout_ms": 25000,
+            "temperature": 0.8,
+            "search": "never"
+        }
+    },
+    "model_checker": {
+        "source_url": "https://openrouter.ai/api/v1/models",
+        "refresh_on_startup": true,
+        "auto_apply": true,
+        "allow_free_models": false,
+        "timeout_ms": 20000,
+        "expiry_margin_days": 30,
+        "worker": {
+            "min_context": 32000,
+            "max_output_price_per_m": 1.0,
+            "min_params_b": 20,
+            "typical_input_tokens": 250,
+            "typical_output_tokens": 450,
+            "allow": ["google/gemini-*-flash-lite*"],
+            "deny": ["*image*", "*audio*", "*vision*", "*omni*", "*preview*", "*-exp*", "*customtools*"]
+        },
+        "judge": {
+            "min_context": 64000,
+            "typical_input_tokens": 1500,
+            "typical_output_tokens": 60,
+            "allow": ["google/gemini-*-pro*", "google/gemini-*-flash*"],
+            "deny": ["*lite*", "*image*", "*audio*", "*omni*", "*vision*", "*customtools*"]
+        },
+        "last_updated": "",
+        "last_summary": ""
+    },
+    "recommendations": {}
+}

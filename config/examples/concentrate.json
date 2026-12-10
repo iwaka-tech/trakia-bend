@@ -1,0 +1,227 @@
+{
+    "schema_version": 1,
+    "_note": "Пример за Concentrate (concentrate.ai): OpenAI-съвместим /chat/completions, ключът е в CONCENTRATE_API_KEY. Моделите са slug-ове от GET https://api.concentrate.ai/v1/models (публичен); цените са на най-евтиния хост към 2026-12-04 и ModelChecker ги опреснява при всяко стартиране. routing.provider.sort = cost кара Concentrate да избира най-евтиния хост на модела; реалната цена на всяка заявка идва в cost.total. При уеб търсене моделът на worker-а за факти търси веднъж през POST /responses (инструментът web_search — в Chat Completions търсенето не се изпълнява), а намерените факти получават и трите worker-а, и Judge. Не е проверен с реален ключ.",
+    "provider": {
+        "name": "Concentrate",
+        "kind": "concentrate",
+        "base_url": "https://api.concentrate.ai/v1",
+        "api_key_env": "CONCENTRATE_API_KEY",
+        "extra_headers": {},
+        "extra_params": {
+            "routing": {
+                "provider": {
+                    "sort": "cost"
+                }
+            }
+        }
+    },
+    "orchestration": {
+        "worker_timeout_ms": 10000,
+        "judge_timeout_ms": 30000,
+        "worker_max_tokens": 450,
+        "judge_max_tokens": 100,
+        "worker_temperature": 0.4,
+        "judge_temperature": 0.0,
+        "judge_response_format": "json_object",
+        "min_paragraph_chars": 25,
+        "max_paragraphs_per_worker": 4,
+        "drop_truncated_tail": true
+    },
+    "workers": [
+        {
+            "role": "facts",
+            "model": "qwen3.7-flash",
+            "input_price_per_m": 0.028,
+            "output_price_per_m": 0.11,
+            "extra_params": {
+                "reasoning_effort": "none"
+            }
+        },
+        {
+            "role": "examples",
+            "model": "deepseek-v4-flash-0731",
+            "input_price_per_m": 0.07,
+            "output_price_per_m": 0.14,
+            "extra_params": {
+                "reasoning_effort": "none"
+            }
+        },
+        {
+            "role": "risks",
+            "model": "mistral-small-3.2",
+            "input_price_per_m": 0.075,
+            "output_price_per_m": 0.2
+        }
+    ],
+    "judge": {
+        "model": "claude-sonnet-5",
+        "input_price_per_m": 2.0,
+        "output_price_per_m": 10.0,
+        "extra_params": {
+            "reasoning_effort": "none"
+        }
+    },
+    "judge_options": [
+        {
+            "title": "Claude Sonnet 5",
+            "model": "claude-sonnet-5",
+            "input_price_per_m": 2.0,
+            "output_price_per_m": 10.0,
+            "extra_params": {
+                "reasoning_effort": "none"
+            }
+        },
+        {
+            "title": "GPT-6.2 Sol",
+            "model": "gpt-6.2-sol",
+            "input_price_per_m": 2.0,
+            "output_price_per_m": 10.0,
+            "max_tokens": 2000,
+            "extra_params": {
+                "reasoning_effort": "low"
+            }
+        },
+        {
+            "title": "Gemini 4 Neon",
+            "model": "gemini-4-neon",
+            "input_price_per_m": 3.0,
+            "output_price_per_m": 15.0,
+            "max_tokens": 2000,
+            "extra_params": {
+                "reasoning_effort": "low"
+            }
+        },
+        {
+            "title": "Gemini 4 Carbon",
+            "model": "gemini-4-carbon",
+            "input_price_per_m": 4.0,
+            "output_price_per_m": 20.0,
+            "max_tokens": 2000,
+            "extra_params": {
+                "reasoning_effort": "low"
+            }
+        }
+    ],
+    "web_search": {
+        "searcher": "facts",
+        "api": "responses",
+        "params": {
+            "tools": [
+                {
+                    "type": "web_search",
+                    "search_context_size": "medium"
+                }
+            ],
+            "tool_choice": "required",
+            "max_tool_calls": 2,
+            "include": ["web_search_call.action.sources"]
+        },
+        "max_tokens": 900,
+        "timeout_ms": 25000,
+        "price_per_request": 0.007
+    },
+    "router": {
+        "enabled": true,
+        "model_role": "facts",
+        "max_tokens": 150,
+        "timeout_ms": 6000,
+        "response_format": "json_schema"
+    },
+    "categories": {
+        "chat": {
+            "mode": "direct",
+            "workers": ["facts"],
+            "max_tokens": 200,
+            "timeout_ms": 8000,
+            "temperature": 0.7,
+            "search": "never"
+        },
+        "facts": {
+            "mode": "paragraphs",
+            "workers": ["facts", "examples", "risks"],
+            "search": "auto"
+        },
+        "code": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1500,
+            "timeout_ms": 30000,
+            "effort": ["none", "low", "medium"],
+            "search": "auto"
+        },
+        "math": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 2500,
+            "timeout_ms": 45000,
+            "effort": ["low", "medium", "high"],
+            "search": "auto"
+        },
+        "howto": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1200,
+            "timeout_ms": 25000,
+            "search": "auto"
+        },
+        "writing": {
+            "mode": "whole",
+            "workers": ["facts", "examples", "risks"],
+            "max_tokens": 1200,
+            "timeout_ms": 25000,
+            "temperature": 0.8,
+            "search": "never"
+        }
+    },
+    "model_checker": {
+        "source_url": "https://api.concentrate.ai/v1/models",
+        "refresh_on_startup": true,
+        "auto_apply": true,
+        "allow_free_models": false,
+        "timeout_ms": 20000,
+        "expiry_margin_days": 30,
+        "worker": {
+            "min_context": 32000,
+            "max_output_price_per_m": 1.0,
+            "min_params_b": 20,
+            "typical_input_tokens": 250,
+            "typical_output_tokens": 450,
+            "allow": [
+                "google/gemini-*-flash-lite*",
+                "openai/gpt-*-nano*",
+                "openai/gpt-*-luna",
+                "anthropic/claude-haiku-*",
+                "mistral/mistral-small-*",
+                "deepseek/deepseek-v*-flash*",
+                "alibaba/qwen3*-flash*",
+                "meta/llama-4-*",
+                "xai/grok-*-fast*"
+            ],
+            "deny": [
+                "*image*", "*audio*", "*vision*", "*-vl*", "*coder*", "*codex*",
+                "*guard*", "*omni*", "*preview*", "*-exp*", "*customtools*"
+            ]
+        },
+        "judge": {
+            "min_context": 64000,
+            "typical_input_tokens": 1500,
+            "typical_output_tokens": 60,
+            "allow": [
+                "anthropic/claude-sonnet-*",
+                "openai/gpt-5*",
+                "openai/gpt-6*",
+                "google/gemini-*-pro*",
+                "xai/grok-4*",
+                "deepseek/deepseek-v*-pro*"
+            ],
+            "deny": [
+                "*mini*", "*nano*", "*lite*", "*flash*", "*haiku*", "*luna*", "*codex*",
+                "*image*", "*audio*", "*omni*", "*vision*", "*-vl*", "*-chat*",
+                "*customtools*", "*multi-agent*", "*preview*"
+            ]
+        },
+        "last_updated": "",
+        "last_summary": ""
+    },
+    "recommendations": {}
+}
