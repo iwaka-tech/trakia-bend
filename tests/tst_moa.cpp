@@ -1888,8 +1888,11 @@ void TestMoa::engine_happyPathWithFailures()
     QCOMPARE(judgeRequest.value("max_tokens"_L1).toInt(), 100);
     QVERIFY(!judgeRequest.contains("usage"_L1));  // usage.include се праща само към OpenRouter
     bool sawAuth = false;
-    for (const QByteArray &h : server.requestHeaders())
-        sawAuth = sawAuth || (h.contains("Authorization: Bearer test-key") && h.contains("X-Title: MoA tests"));
+    // Имената на хедърите не зависят от регистъра (RFC 9110); Qt ≥ 6.7 ги праща с малки букви.
+    for (const QByteArray &h : server.requestHeaders()) {
+        const QByteArray lower = h.toLower();
+        sawAuth = sawAuth || (lower.contains("authorization: bearer test-key") && lower.contains("x-title: moa tests"));
+    }
     QVERIFY(sawAuth);
 }
 
@@ -2050,8 +2053,10 @@ void TestMoa::engine_concentrateRequestShape()
     QCOMPARE(cost.lines.at(3).costUsd, 0.0031);
 
     bool sawHeaders = false;
-    for (const QByteArray &h : server.requestHeaders())
-        sawHeaders = sawHeaders || (h.contains("Authorization: Bearer conc-key") && h.contains("MoAOrchestrator/"));
+    for (const QByteArray &h : server.requestHeaders()) {
+        const QByteArray lower = h.toLower();  // виж engine_happyPathWithFailures
+        sawHeaders = sawHeaders || (lower.contains("authorization: bearer conc-key") && lower.contains("moaorchestrator/"));
+    }
     QVERIFY(sawHeaders);
 }
 
