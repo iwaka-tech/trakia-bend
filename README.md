@@ -1,5 +1,16 @@
 # MoA Оркестратор — арбитраж между входни и изходни токени
 
+[![CI](https://github.com/iwaka-tech/trakia-bend/actions/workflows/ci.yml/badge.svg)](https://github.com/iwaka-tech/trakia-bend/actions/workflows/ci.yml) ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue) ![Qt 6.5+](https://img.shields.io/badge/Qt-6.5%2B-41cd52) [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
+> **In English:** a desktop app (C++20, Qt 6) that implements Mixture-of-Agents with
+> extractive re-ranking. Three cheap models draft answers in parallel; an expensive "judge"
+> model only reads the drafts and returns the IDs of the paragraphs to keep (~20–40 output
+> tokens). The point is token arbitrage: output tokens cost 4–5× more than input tokens, so the
+> strong model reads a lot and writes almost nothing. A cheap router picks the answer profile
+> first, web search is optional, and every request is priced against a single-model baseline.
+> The core is a UI-free library covered by a Qt Test suite that runs against a local mock
+> OpenAI-compatible server. The interface is in Bulgarian.
+
 В заглавната лента на прозореца приложението се казва **„Тракиа-Бенд“**. Името е само там — вътре
 в прозореца не се повтаря.
 
