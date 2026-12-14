@@ -32,6 +32,16 @@ MockLlmServer::MockLlmServer(Handler handler, QObject *parent)
     connect(&m_server, &QTcpServer::newConnection, this, &MockLlmServer::onNewConnection);
 }
 
+MockLlmServer::~MockLlmServer()
+{
+    // Отворените сокети се трият след m_buffers (като деца на m_server/this). Без това
+    // техният disconnected() handler би писал във вече унищожения m_buffers (use-after-destroy).
+    const auto sockets = m_buffers.keys();
+    for (QTcpSocket *socket : sockets)
+        socket->disconnect(this);
+    m_buffers.clear();
+}
+
 bool MockLlmServer::start()
 {
     return m_server.listen(QHostAddress::LocalHost, 0);

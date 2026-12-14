@@ -30,6 +30,7 @@ public:
     using Handler = std::function<Response(const QJsonObject &requestBody)>;
 
     explicit MockLlmServer(Handler handler, QObject *parent = nullptr);
+    ~MockLlmServer() override;
 
     bool start();
     QString baseUrl() const;  // http://127.0.0.1:<port>/v1
