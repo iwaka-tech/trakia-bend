@@ -34,8 +34,14 @@ struct ModelSpec
     QStringList reasoningEfforts;     // "reasoning_efforts"; [] = моделът не „мисли“
     bool reasoningKnown = false;      // във файла има "reasoning_efforts" (иначе нивото се праща както е)
     bool reasoningMandatory = false;  // "reasoning_mandatory": „мисленето“ не може да се изключи
+    // "api": "decisions" — моделът не пише текст, а отговаря на въпроси с вероятности през
+    // POST {base_url}/decisions (OpenRouter Decisions API, напр. google/gemini-decision-2). Само за
+    // Judge: при абзаци пита „да остане ли“ за всеки абзац, при цели отговори — кой е най-добрият.
+    QString api;                      // "" = /chat/completions
+    double decisionThreshold = 0.5;   // "decision_threshold": абзацът остава при вероятност ≥ прага
 
     bool isValid() const { return !id.trimmed().isEmpty(); }
+    bool isDecisionModel() const { return api == QLatin1String("decisions"); }
 };
 
 struct WorkerSlot
@@ -241,6 +247,11 @@ public:
 
     QString chatCompletionsUrl() const;
     QString responsesUrl() const;  // {base_url}/responses — търсенето при Concentrate
+    QString decisionsUrl() const;  // {base_url}/decisions — Judge с "api": "decisions"
+    // С кой модел се сравнява цената („ако X отговори сам“). Обикновено Judge, но Decision модел не
+    // може да напише отговор — тогава първият вариант от „Judge“, който пише текст, или последната
+    // приложена препоръка на ModelChecker.
+    ModelSpec baselineModel() const;
     QString apiKeyFromEnvironment() const;
     QString providerHost() const;
     // Моделът, който търси в интернет: на worker-а web_search.searcher (иначе на първия worker).

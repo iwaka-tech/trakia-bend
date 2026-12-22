@@ -802,7 +802,8 @@ QStringList ModelChecker::applyReport(const ModelCheckReport &report,
 
     // Актуални цени и за моделите, които не са сменени.
     const auto refreshPrice = [&](ModelSpec &spec, const QString &label) {
-        if (!spec.isValid())
+        // Decision моделите (Decisions API) не са в каталога на чат моделите — цената им остава от файла.
+        if (!spec.isValid() || spec.isDecisionModel())
             return;
         const ModelEntry *e = find(spec.id);
         if (!e) {

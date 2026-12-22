@@ -1239,7 +1239,7 @@ void TestUi::judgeMenuPinsReasoningModel()
     QVERIFY(combo && query && send && answer && details && judgeChip && judgeView);
 
     // „Авто“ (изборът на ModelChecker) + вариантите; поисканите съдии са отбелязани като „мислещи“.
-    QCOMPARE(combo->count(), 5);
+    QCOMPARE(combo->count(), 6);
     QCOMPARE(combo->currentIndex(), 0);
     QCOMPARE(combo->currentText(), u"Авто · judge-pro"_s);
     QVERIFY(combo->isEnabled());
@@ -1247,6 +1247,8 @@ void TestUi::judgeMenuPinsReasoningModel()
     QCOMPARE(combo->itemText(2), u"GPT-6.2 Sol · $2 / $10 · мисли"_s);
     QCOMPARE(combo->itemText(3), u"Gemini 4 Neon · $3 / $15 · мисли"_s);
     QCOMPARE(combo->itemText(4), u"Gemini 4 Carbon · $4 / $20 · мисли"_s);
+    QCOMPARE(combo->itemText(5), u"Gemini Decision 2 · $0.1 / $0 · вероятности"_s);
+    QVERIFY(combo->itemData(5, Qt::ToolTipRole).toString().contains(u"Decisions API"_s));
     const QString solTip = combo->itemData(2, Qt::ToolTipRole).toString();
     QVERIFY2(solTip.contains(u"openai/gpt-6.2-sol"_s) && solTip.contains(u"reasoning effort: low"_s)
                  && solTip.contains(u"max_tokens: 2000"_s),
@@ -1307,7 +1309,7 @@ void TestUi::judgeMenuPinsReasoningModel()
     MainWindow custom(customPath);
     auto *customCombo = custom.findChild<QComboBox *>(u"judgeCombo"_s);
     QVERIFY(customCombo);
-    QCOMPARE(customCombo->count(), 6);
+    QCOMPARE(customCombo->count(), 7);
     QCOMPARE(customCombo->currentText(), u"Ръчно · custom-judge"_s);
     QVERIFY(customCombo->isEnabled());
 

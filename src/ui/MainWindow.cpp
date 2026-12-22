@@ -305,6 +305,13 @@ bool thinks(const ModelSpec &model)
 QString judgeModelTooltip(const ModelSpec &model)
 {
     QStringList lines{model.id, u"%1 за 1M токена (вход / изход)"_s.arg(pricePair(model.pricing))};
+    if (model.isDecisionModel()) {
+        lines << u"Decision модел (Decisions API): не пише текст, а оценява кандидатите с вероятности — "
+                 u"при абзаци остават тези с вероятност ≥ %1, при цели отговори печели най-вероятният. "
+                 u"Изходните токени не се таксуват."_s.arg(model.decisionThreshold, 0, 'f', 2);
+        lines << u"Цената се сравнява с чат модел, защото Decision моделът не може да напише отговора сам."_s;
+        return lines.join(u'\n');
+    }
     if (thinks(model)) {
         lines << u"Мисли задължително (reasoning effort: %1): reasoning токените се таксуват като изход, "
                  u"затова всяка заявка струва повече."_s.arg(reasoningEffort(model));
@@ -1694,7 +1701,9 @@ void MainWindow::populateJudgeCombo()
         Qt::ToolTipRole);
     for (const JudgeOption &option : std::as_const(m_config.judgeOptions)) {
         m_judgeCombo->addItem(u"%1 · %2%3"_s.arg(option.title, pricePair(option.model.pricing),
-                                                 thinks(option.model) ? u" · мисли"_s : QString()),
+                                                 option.model.isDecisionModel() ? u" · вероятности"_s
+                                                 : thinks(option.model)         ? u" · мисли"_s
+                                                                                : QString()),
                               option.model.id);
         m_judgeCombo->setItemData(m_judgeCombo->count() - 1, judgeModelTooltip(option.model), Qt::ToolTipRole);
     }
@@ -2435,7 +2444,8 @@ void MainWindow::onJudgeFinished(const JudgeOutcome &j)
     switch (j.method) {
     case SelectionMethod::Json:
     case SelectionMethod::Regex:
-        setChip(m_judgeChip, j.method == SelectionMethod::Json ? u"ok"_s : u"warn"_s,
+    case SelectionMethod::Decisions:
+        setChip(m_judgeChip, j.method == SelectionMethod::Regex ? u"warn"_s : u"ok"_s,
                 whole ? u"Judge ✓ избра %1 · %2"_s.arg(j.finalOrder.value(0), seconds(j.latencyMs))
                       : u"Judge ✓ %1 от %2 · %3"_s.arg(j.finalOrder.size())
                             .arg(m_judgeChip->property("candidates").toInt())

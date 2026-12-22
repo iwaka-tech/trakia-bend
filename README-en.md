@@ -736,6 +736,7 @@ The "Judge:" menu in "⚙ Options" chooses which strong model orders the paragra
 | GPT-6.2 Sol | `openai/gpt-6.2-sol` | `gpt-6.2-sol` | 2 / 10 | mandatory, effort `low` |
 | Gemini 4 Neon | `google/gemini-4-neon` | `gemini-4-neon` | 3 / 15 | mandatory, effort `low` |
 | Gemini 4 Carbon | `google/gemini-4-carbon` | `gemini-4-carbon` | 4 / 20 | mandatory, effort `low` |
+| Gemini Decision 2 | `google/gemini-decision-2` | — | 0.10 / 0 | doesn't think (Decisions API, see below) |
 
 The prices are from the public catalogues as of 2026-12-06; ModelChecker refreshes them on every
 check. The chosen option is written to `judge` immediately with `"pinned": true`, and ModelChecker
@@ -744,6 +745,24 @@ latest recommendation (`recommendations.judge`). The menu is disabled during a r
 price check. Google AI Studio has no options (the IDs there can't be checked without a key) — the
 menu is disabled. Another model is added as a new entry in `judge_options` (`title`, `model`,
 prices, `extra_params`, `max_tokens`).
+
+**Gemini Decision 2 (Decisions API).** This is not a chat model: it writes no text, it answers
+questions with probabilities through `POST {base_url}/decisions` (`"api": "decisions"` on the
+option). Only input is billed ($0.10 per 1M); output tokens are free. It is available on OpenRouter
+only. Instead of `{"selected_ids": [...]}` the Judge gets:
+
+- with paragraphs — one yes/no question (`noul`) per paragraph: "should it stay in the final
+  answer". Paragraphs with probability ≥ `decision_threshold` (0.5 by default) stay, in the natural
+  order (facts → examples → risks). If none passes the threshold — "No reliable answer", as with an
+  empty selection;
+- with whole answers — one `choice` question between P1…Pn; the most probable one wins.
+
+A refusal by the model or an HTTP error leads to the fallback order, as with the regular Judge.
+"Under the hood" → "Judge" shows the questions sent and the probabilities. A Decision model can't
+write the answer itself, so the cost is compared with the first option that writes text (Claude
+Sonnet 5 by default). The option is added once to older configuration files too
+(`judge_options_revision: 2`); if you delete it, it doesn't come back. ModelChecker doesn't refresh
+its price, because it isn't in the chat-model catalogue.
 
 **Judges that "think".** GPT-6.2 Sol and Gemini 4 Neon/Carbon don't allow reasoning to be switched
 off. So their options send the lowest effort (`{"reasoning":{"effort":"low"}}` on OpenRouter,
@@ -783,6 +802,8 @@ name `concentrate.json` gives the Concentrate template, and an unknown name the 
 | `orchestration.min_paragraph_chars` / `max_paragraphs_per_worker` | `25` / `4` | paragraph filter |
 | `orchestration.drop_truncated_tail` | `true` | with `finish_reason=length`, skips the unfinished last paragraph |
 | `workers[]` / `judge` | — | `model`, `input_price_per_m`, `output_price_per_m` ($ per 1M tokens), optionally `extra_params` (merged into the request body, e.g. `{"reasoning":{"effort":"none"}}`) and `max_tokens` |
+| `judge.api` / `judge_options[].api` | — | `decisions` = a Decision model via `POST {base_url}/decisions` (e.g. Gemini Decision 2); absent — `/chat/completions` |
+| `decision_threshold` | `0.5` | only with `"api": "decisions"`: a paragraph stays if its probability is ≥ the threshold |
 | `judge.pinned` | `false` | `true` = the Judge was chosen from the "Judge" menu and ModelChecker doesn't change it (only refreshes the price) |
 | `judge_options[]` | per provider | the options in the "Judge" menu: `title` + the model fields above. If missing, the provider template's are used (OpenRouter, Concentrate; others → none); `[]` — no options |
 | `web_search.searcher` | `facts` | whose worker model searches (once for everyone): `facts`, `examples` or `risks`. The old `roles` is read as its first role |
@@ -1203,6 +1224,10 @@ so do the chats (`chats/folder`); in test mode the default folder is a test one.
   difficulty 2" it should say `low` (or the closest level the model accepts), and with "🧠 Thinking:
   high" — `high`. "default (high selected)" means the model rejected the level with HTTP 400 and the
   request was repeated without it.
+- **Gemini Decision 2 has not been run with a real key.** The request and response formats follow
+  the OpenRouter Decisions API documentation, and the endpoint responds (HTTP 401 without a key).
+  On the first question, look at "Under the hood" → "Judge": the probabilities and which paragraphs
+  passed the threshold. If too few or too many stay, change `decision_threshold` on the option.
 - **Timeouts:** an interrupted request may still be billed by the provider; in the table it shows
   "?".
 - **Google AI Studio:** the names and parameters in the example have not been checked with a real

@@ -282,6 +282,10 @@ private slots:
     void engine_conversationHistory();
     void engine_judgeRejectsAll();
     void engine_reasoningJudgeOption();
+    void decisionSelection();
+    void config_decisionJudgeMigration();
+    void engine_decisionJudgeParagraphs();
+    void engine_decisionJudgeWhole();
     void engine_allWorkersFail();
     void engine_cancel();
 
@@ -1205,12 +1209,22 @@ void TestMoa::config_judgeOptions()
     for (const JudgeOption &option : defaults.judgeOptions)
         ids << option.model.id;
     QCOMPARE(ids, (QStringList{u"anthropic/claude-sonnet-5"_s, u"openai/gpt-6.2-sol"_s, u"google/gemini-4-neon"_s,
-                               u"google/gemini-4-carbon"_s}));
+                               u"google/gemini-4-carbon"_s, u"google/gemini-decision-2"_s}));
+    // Gemini Decision 2 — Decisions API: без „мислене“, изходът е безплатен, прагът е 0.5.
+    const ModelSpec &decision = defaults.judgeOptions.at(4).model;
+    QCOMPARE(defaults.judgeOptions.at(4).title, u"Gemini Decision 2"_s);
+    QVERIFY(decision.isDecisionModel());
+    QCOMPARE(decision.pricing.inputPerMillion, 0.1);
+    QCOMPARE(decision.pricing.outputPerMillion, 0.0);
+    QVERIFY(decision.reasoningKnown && decision.reasoningEfforts.isEmpty());
+    QCOMPARE(decision.decisionThreshold, 0.5);
     QCOMPARE(defaults.judgeOptions.at(1).title, u"GPT-6.2 Sol"_s);
     QCOMPARE(defaults.judgeOptions.at(2).title, u"Gemini 4 Neon"_s);
     QCOMPARE(defaults.judgeOptions.at(3).title, u"Gemini 4 Carbon"_s);
     for (qsizetype i = 1; i < defaults.judgeOptions.size(); ++i) {
         const ModelSpec &m = defaults.judgeOptions.at(i).model;
+        if (m.isDecisionModel())
+            continue;
         QCOMPARE(m.extraParams["reasoning"_L1]["effort"_L1].toString(), u"low"_s);
         QVERIFY2(m.maxTokensOverride >= 1000, qPrintable(m.id));
         QVERIFY(m.pricing.outputPerMillion > m.pricing.inputPerMillion);
@@ -2584,6 +2598,256 @@ void TestMoa::engine_judgeRejectsAll()
     QCOMPARE(result.judge.method, SelectionMethod::Fallback);
     QCOMPARE(result.judge.finalOrder, QStringList({u"P1"_s, u"P2"_s, u"P3"_s}));
     QVERIFY(result.cost.comparable);
+}
+
+// Отговор на Decisions API (OpenRouter POST /api/v1/decisions) по документацията му.
+static QByteArray decisionsReply(const QJsonObject &answers, int inputTokens, double costUsd)
+{
+    const QJsonObject root{
+        {u"id"_s, u"gen-dec-1"_s},
+        {u"model"_s, u"google/gemini-decision-2-20261215"_s},
+        {u"provider"_s, u"Google AI Studio"_s},
+        {u"answers"_s, answers},
+        {u"usage"_s, QJsonObject{{u"input_tokens"_s, inputTokens}, {u"output_tokens"_s, 0}, {u"cost"_s, costUsd}}},
+    };
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+static QJsonObject noul(double p)
+{
+    return QJsonObject{{u"type"_s, u"noul"_s}, {u"noul"_s, p}, {u"confidence"_s, qMax(p, 1.0 - p)}};
+}
+
+void TestMoa::decisionSelection()
+{
+    const QStringList ids{u"P1"_s, u"P2"_s, u"P3"_s};
+    const auto json = [](const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson()); };
+
+    // Абзаци: остават тези с вероятност ≥ прага, в естествения ред (не по вероятност).
+    JudgeParseResult r = OrchestratorEngine::parseDecisionSelection(
+        json({{u"P3"_s, noul(0.95)}, {u"P1"_s, noul(0.6)}, {u"P2"_s, noul(0.49)}}), ids, false, 0.5);
+    QCOMPARE(r.method, SelectionMethod::Decisions);
+    QCOMPARE(r.ids, (QStringList{u"P1"_s, u"P3"_s}));
+    r = OrchestratorEngine::parseDecisionSelection(json({{u"P1"_s, noul(0.6)}, {u"P3"_s, noul(0.95)}}), ids, false, 0.8);
+    QCOMPARE(r.ids, QStringList{u"P3"_s});  // прагът е от конфигурацията
+
+    // Никой над прага: празен избор, но отговор (→ „няма надежден отговор“).
+    r = OrchestratorEngine::parseDecisionSelection(json({{u"P1"_s, noul(0.1)}, {u"P2"_s, noul(0.2)}}), ids, false, 0.5);
+    QCOMPARE(r.method, SelectionMethod::Decisions);
+    QVERIFY(r.ids.isEmpty());
+
+    // Отказ или липсващ ключ не е „не“: абзацът не се взема, а без нито един отговор — резервата.
+    const QJsonObject refusal{{u"type"_s, u"refusal"_s}};
+    r = OrchestratorEngine::parseDecisionSelection(json({{u"P1"_s, refusal}, {u"P2"_s, noul(0.9)}}), ids, false, 0.5);
+    QCOMPARE(r.ids, QStringList{u"P2"_s});
+    r = OrchestratorEngine::parseDecisionSelection(json({{u"P1"_s, refusal}, {u"P2"_s, refusal}}), ids, false, 0.5);
+    QCOMPARE(r.method, SelectionMethod::None);
+    r = OrchestratorEngine::parseDecisionSelection(u"не е JSON"_s, ids, false, 0.5);
+    QCOMPARE(r.method, SelectionMethod::None);
+
+    // Цели отговори: печелившият ключ на "choice"; непознат ключ и отказ → резервата.
+    const auto choice = [](const QString &key) {
+        return QJsonObject{{u"best"_s, QJsonObject{{u"type"_s, u"choice"_s}, {u"choice"_s, key},
+                                                   {u"probabilities"_s, QJsonObject{{key, 0.8}}}}}};
+    };
+    r = OrchestratorEngine::parseDecisionSelection(json(choice(u"P2"_s)), ids, true, 0.5);
+    QCOMPARE(r.method, SelectionMethod::Decisions);
+    QCOMPARE(r.ids, QStringList{u"P2"_s});
+    r = OrchestratorEngine::parseDecisionSelection(json(choice(u"P7"_s)), ids, true, 0.5);
+    QCOMPARE(r.method, SelectionMethod::None);
+    QCOMPARE(r.unknownIds, QStringList{u"P7"_s});
+    r = OrchestratorEngine::parseDecisionSelection(json({{u"best"_s, refusal}}), ids, true, 0.5);
+    QCOMPARE(r.method, SelectionMethod::None);
+
+    // Въпросите: абзаци — по един noul с criteria true/false; цели отговори — един choice с P1…Pn.
+    QList<Paragraph> paragraphs;
+    for (const QString &id : ids) {
+        Paragraph p;
+        p.id = id;
+        p.role = u"facts"_s;
+        p.text = u"Текст на абзаца "_s + id;
+        paragraphs << p;
+    }
+    const QJsonObject perParagraph = OrchestratorEngine::buildDecisionsJudgeQuestions(paragraphs, false, true, false);
+    QCOMPARE(perParagraph.keys(), ids);
+    QCOMPARE(perParagraph["P2"_L1]["type"_L1].toString(), u"noul"_s);
+    QVERIFY(perParagraph["P2"_L1]["instructions"_L1].toString().contains(u"[P2]"_s));
+    QVERIFY(perParagraph["P2"_L1]["criteria"_L1]["true"_L1].toString().contains(u"фактите от търсенето"_s));
+    QVERIFY(!perParagraph["P2"_L1]["criteria"_L1]["false"_L1].toString().isEmpty());
+    const QJsonObject best = OrchestratorEngine::buildDecisionsJudgeQuestions(paragraphs, true, false, true);
+    QCOMPARE(best.keys(), QStringList{u"best"_s});
+    QCOMPARE(best["best"_L1]["type"_L1].toString(), u"choice"_s);
+    QCOMPARE(best["best"_L1]["criteria"_L1].toObject().keys(), ids);
+    QVERIFY(best["best"_L1]["instructions"_L1].toString().contains(u"подробен"_s));
+
+    // Тялото: model, state, questions — без messages и max_tokens.
+    ModelSpec model = spec(u"google/gemini-decision-2"_s, 0.1, 0.0);
+    model.api = u"decisions"_s;
+    const QJsonObject body = OrchestratorEngine::buildDecisionsJudgeBody(model, u"състояние"_s, best);
+    QCOMPARE(body.keys(), (QStringList{u"model"_s, u"questions"_s, u"state"_s}));
+}
+
+void TestMoa::config_decisionJudgeMigration()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(u"models_config.json"_s);
+
+    // Файл отпреди Decision съдиите: свои judge_options без Gemini Decision 2 и без ревизия.
+    AppConfig old = AppConfig::builtInDefaults();
+    old.judgeOptions.removeLast();
+    QString error;
+    QVERIFY2(old.saveFile(path, &error), qPrintable(error));
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        root.remove(u"judge_options_revision"_s);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(root).toJson());
+    }
+
+    AppConfig loaded;
+    QVERIFY2(AppConfig::loadFile(path, &loaded, &error), qPrintable(error));
+    QCOMPARE(loaded.judgeOptions.size(), 5);
+    QCOMPARE(loaded.judgeOptions.constLast().model.id, u"google/gemini-decision-2"_s);
+    QVERIFY(loaded.judgeOptions.constLast().model.isDecisionModel());
+
+    // Записан веднъж с ревизия 2: изтрит от потребителя вариант не се връща.
+    loaded.judgeOptions.removeLast();
+    QVERIFY2(loaded.saveFile(path, &error), qPrintable(error));
+    AppConfig again;
+    QVERIFY2(AppConfig::loadFile(path, &again, &error), qPrintable(error));
+    QCOMPARE(again.judgeOptions.size(), 4);
+
+    // Полетата "api" и "decision_threshold" оцеляват при запис и четене; базовата линия е чат модел.
+    QVERIFY(again.pinJudge(u"anthropic/claude-sonnet-5"_s));
+    QCOMPARE(again.baselineModel().id, u"anthropic/claude-sonnet-5"_s);
+    AppConfig defaults = AppConfig::builtInDefaults();
+    defaults.judgeOptions.last().model.decisionThreshold = 0.7;
+    QVERIFY(defaults.pinJudge(u"google/gemini-decision-2"_s));
+    QVERIFY2(defaults.saveFile(path, &error), qPrintable(error));
+    QVERIFY2(AppConfig::loadFile(path, &again, &error), qPrintable(error));
+    QVERIFY(again.judge.isDecisionModel());
+    QCOMPARE(again.judge.decisionThreshold, 0.7);
+    QCOMPARE(again.baselineModel().id, u"anthropic/claude-sonnet-5"_s);
+}
+
+void TestMoa::engine_decisionJudgeParagraphs()
+{
+    QJsonObject answers{{u"P1"_s, noul(0.91)}, {u"P2"_s, noul(0.12)}, {u"P3"_s, noul(0.77)}};
+    int decisionStatus = 200;
+    MockLlmServer server([&](const QJsonObject &body) -> MockLlmServer::Response {
+        if (body.contains("questions"_L1))
+            return {decisionStatus, decisionStatus == 200 ? decisionsReply(answers, 640, 0.000064)
+                                                          : QByteArray(R"({"error":{"message":"bad question"}})")};
+        const QString model = body.value("model"_L1).toString();
+        return {200, MockLlmServer::chatCompletion(u"Отговорът на %1 е един достатъчно дълъг абзац с факти."_s.arg(model),
+                                                   60, 20)};
+    });
+    QVERIFY(server.start());
+
+    AppConfig cfg = mockConfig(server.baseUrl());
+    cfg.workers[0].model = spec(u"mock/a"_s, 0.1, 0.4);
+    cfg.workers[1].model = spec(u"mock/b"_s, 0.1, 0.4);
+    cfg.workers[2].model = spec(u"mock/c"_s, 0.1, 0.4);
+    cfg.orchestration.workerTimeoutMs = 3'000;
+    QVERIFY(cfg.pinJudge(u"google/gemini-decision-2"_s));
+    OrchestratorEngine engine;
+    engine.setConfig(cfg);
+    engine.setApiKey(u"k"_s);
+
+    EngineRun run = runEngine(engine, u"Кои са фактите?"_s, RunOptions{SearchMode::Never, {}, {}, false});
+    QVERIFY2(run.done && run.failure.isEmpty(), qPrintable(run.failure));
+    const OrchestrationResult &r = run.result;
+    QCOMPARE(r.paragraphs.size(), 3);
+    QCOMPARE(r.judge.status, CallStatus::Ok);
+    QCOMPARE(r.judge.method, SelectionMethod::Decisions);
+    QCOMPARE(r.judge.finalOrder, (QStringList{u"P1"_s, u"P3"_s}));  // P2 е под прага 0.5
+    QVERIFY(r.finalAnswer.contains(u"mock/a"_s) && r.finalAnswer.contains(u"mock/c"_s));
+    QVERIFY(!r.finalAnswer.contains(u"mock/b"_s));
+
+    // Заявката: POST /v1/decisions — state с кандидатите и по един noul въпрос на абзац.
+    QCOMPARE(server.requestPaths().constLast(), QByteArray("/v1/decisions"));
+    const QJsonObject sent = server.requests().constLast();
+    QCOMPARE(sent.value("model"_L1).toString(), u"google/gemini-decision-2"_s);
+    QVERIFY(!sent.contains("messages"_L1) && !sent.contains("max_tokens"_L1));
+    QVERIFY(sent.value("state"_L1).toString().contains(u"[P2]"_s));
+    QVERIFY(sent.value("state"_L1).toString().contains(u"Кои са фактите?"_s));
+    QCOMPARE(sent.value("questions"_L1).toObject().keys(), (QStringList{u"P1"_s, u"P2"_s, u"P3"_s}));
+    QVERIFY(r.judge.requestPreview.contains(u"Въпроси към Decision модела"_s));
+    QVERIFY(r.judge.rawContent.contains(u"\"noul\""_s));
+
+    // Цената: таксуваната сума от usage.cost, 0 изходни токена; сравнение с чат модел.
+    QCOMPARE(r.judge.usage.promptTokens, 640);
+    QCOMPARE(r.judge.usage.completionTokens, 0);
+    const CostLine &judgeLine = r.cost.lines.constLast();
+    QCOMPARE(judgeLine.label, u"Judge"_s);
+    QVERIFY(judgeLine.providerBilled);
+    QCOMPARE(judgeLine.costUsd, 0.000064);
+    QCOMPARE(r.cost.baselineModel, u"anthropic/claude-sonnet-5"_s);
+    QVERIFY(r.cost.baselineUsd > 0.0);
+    QVERIFY(r.cost.comparable);
+
+    // Никой абзац над прага → „няма надежден отговор“, както при {"selected_ids": []}.
+    answers = QJsonObject{{u"P1"_s, noul(0.1)}, {u"P2"_s, noul(0.2)}, {u"P3"_s, noul(0.3)}};
+    run = runEngine(engine, u"Кои са фактите?"_s, RunOptions{SearchMode::Never, {}, {}, false});
+    QVERIFY2(run.done && run.failure.isEmpty(), qPrintable(run.failure));
+    QCOMPARE(run.result.judge.method, SelectionMethod::Rejected);
+    QVERIFY(run.result.finalAnswer.isEmpty());
+    QVERIFY(!run.result.cost.comparable);
+
+    // Само откази → резервният ред (всички абзаци), не „няма отговор“.
+    const QJsonObject refusal{{u"type"_s, u"refusal"_s}};
+    answers = QJsonObject{{u"P1"_s, refusal}, {u"P2"_s, refusal}, {u"P3"_s, refusal}};
+    run = runEngine(engine, u"Кои са фактите?"_s, RunOptions{SearchMode::Never, {}, {}, false});
+    QVERIFY2(run.done && run.failure.isEmpty(), qPrintable(run.failure));
+    QCOMPARE(run.result.judge.method, SelectionMethod::Fallback);
+    QCOMPARE(run.result.judge.finalOrder, (QStringList{u"P1"_s, u"P2"_s, u"P3"_s}));
+
+    // HTTP грешка от Decisions API → резервният ред.
+    decisionStatus = 400;
+    run = runEngine(engine, u"Кои са фактите?"_s, RunOptions{SearchMode::Never, {}, {}, false});
+    QVERIFY2(run.done && run.failure.isEmpty(), qPrintable(run.failure));
+    QCOMPARE(run.result.judge.status, CallStatus::HttpError);
+    QCOMPARE(run.result.judge.method, SelectionMethod::Fallback);
+    QVERIFY2(run.result.judge.error.contains(u"bad question"_s), qPrintable(run.result.judge.error));
+}
+
+void TestMoa::engine_decisionJudgeWhole()
+{
+    MockLlmServer server([](const QJsonObject &body) -> MockLlmServer::Response {
+        if (body.contains("questions"_L1)) {
+            const QJsonObject best{{u"type"_s, u"choice"_s}, {u"choice"_s, u"P2"_s},
+                                   {u"probabilities"_s, QJsonObject{{u"P1"_s, 0.2}, {u"P2"_s, 0.7}, {u"P3"_s, 0.1}}},
+                                   {u"confidence"_s, 0.7}};
+            return {200, decisionsReply(QJsonObject{{u"best"_s, best}}, 900, 0.00009)};
+        }
+        const QString model = body.value("model"_L1).toString();
+        return {200, MockLlmServer::chatCompletion(u"1. Стъпка от %1.\n2. Втора стъпка.\n3. Готово."_s.arg(model), 80, 40)};
+    });
+    QVERIFY(server.start());
+
+    AppConfig cfg = mockConfig(server.baseUrl());
+    cfg.workers[0].model = spec(u"mock/a"_s, 0.1, 0.4);
+    cfg.workers[1].model = spec(u"mock/b"_s, 0.1, 0.4);
+    cfg.workers[2].model = spec(u"mock/c"_s, 0.1, 0.4);
+    QVERIFY(cfg.pinJudge(u"google/gemini-decision-2"_s));
+    OrchestratorEngine engine;
+    engine.setConfig(cfg);
+    engine.setApiKey(u"k"_s);
+
+    const EngineRun run = runEngine(engine, u"Как да инсталирам Qt?"_s,
+                                    RunOptions{SearchMode::Never, u"howto"_s, {}, false});
+    QVERIFY2(run.done && run.failure.isEmpty(), qPrintable(run.failure));
+    QCOMPARE(run.result.route.mode, u"whole"_s);
+    QCOMPARE(run.result.judge.method, SelectionMethod::Decisions);
+    QCOMPARE(run.result.judge.finalOrder, QStringList{u"P2"_s});
+    QVERIFY(run.result.finalAnswer.contains(u"mock/b"_s));
+    const QJsonObject questions = server.requests().constLast().value("questions"_L1).toObject();
+    QCOMPARE(questions.keys(), QStringList{u"best"_s});
+    QCOMPARE(questions["best"_L1]["criteria"_L1].toObject().keys(), (QStringList{u"P1"_s, u"P2"_s, u"P3"_s}));
 }
 
 // Judge от менюто със задължително „мислене“ (като GPT-6.2 Sol, Gemini 4 Neon/Carbon).

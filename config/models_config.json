@@ -104,6 +104,15 @@
                     "effort": "low"
                 }
             }
+        },
+        {
+            "title": "Gemini Decision 2",
+            "model": "google/gemini-decision-2",
+            "api": "decisions",
+            "input_price_per_m": 0.1,
+            "output_price_per_m": 0.0,
+            "reasoning_efforts": [],
+            "decision_threshold": 0.5
         }
     ],
     "web_search": {

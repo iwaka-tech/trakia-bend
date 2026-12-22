@@ -190,7 +190,8 @@ struct Paragraph
 };
 
 // Rejected: Judge е върнал {"selected_ids": []} — нито един абзац не е надежден.
-enum class SelectionMethod { None, Json, Regex, Fallback, SingleCandidate, Rejected };
+// Decisions: Judge е Decision модел (Decisions API) — изборът е по вероятностите му.
+enum class SelectionMethod { None, Json, Regex, Fallback, SingleCandidate, Rejected, Decisions };
 QString selectionMethodText(SelectionMethod method);
 
 struct JudgeParseResult
@@ -328,6 +329,28 @@ public:
     // Устойчиво парсване на отговора на Judge: чист JSON, ```json огради, текст около
     // JSON-а; при неуспех — regex резерва (напр. при отрязан JSON). Валидира ID-тата.
     static JudgeParseResult parseJudgeSelection(const QString &raw, const QStringList &validIds);
+
+    // Judge като Decision модел (POST {base_url}/decisions, напр. google/gemini-decision-2).
+    // Моделът не пише текст: получава "state" (датата, разговора, въпроса, фактите и кандидатите) и
+    // въпроси, а връща вероятности. При абзаци — по един "noul" въпрос за всеки абзац („да остане
+    // ли“), при цели отговори — един "choice" въпрос с ключовете P1…Pn.
+    static QString buildDecisionsJudgeState(const QString &question, const QList<Paragraph> &paragraphs,
+                                            const QDate &today, const QString &findings, const QString &history,
+                                            bool whole);
+    static QJsonObject buildDecisionsJudgeQuestions(const QList<Paragraph> &paragraphs, bool whole,
+                                                    bool hasFindings, bool detailed);
+    // {"model", "state", "questions"} + extra_params на модела.
+    static QJsonObject buildDecisionsJudgeBody(const ModelSpec &model, const QString &state,
+                                               const QJsonObject &questions);
+    // Отговорът на Decisions API → ChatReply: content е компактният JSON на "answers" (за „Под капака“),
+    // usage — input_tokens / output_tokens / cost.
+    static ChatReply parseDecisions(const QByteArray &body);
+    // "answers" → избраните ID-та. Абзаци: всички с вероятност ≥ threshold, в естествения ред
+    // (факти → примери → рискове); никой над прага = празен избор (method Decisions → „няма надежден
+    // отговор“). Цели отговори: печелившият ключ на "choice". Без нито един използваем отговор
+    // (отказ, липсващ ключ, грешен тип) — method None → резервният ред.
+    static JudgeParseResult parseDecisionSelection(const QString &answersJson, const QStringList &validIds,
+                                                   bool whole, double threshold);
 
     // „6 декември 2026 г.“
     static QString formatDate(const QDate &date);
@@ -492,7 +515,7 @@ signals:
 
 private:
     enum class Stage { Idle, Route, Search, Workers, Judge };
-    enum class Api { ChatCompletions, Responses };
+    enum class Api { ChatCompletions, Responses, Decisions };
 
     // Един вариант на заявката. При HTTP 400 се праща следващият (с по-малко параметри).
     struct RequestAttempt

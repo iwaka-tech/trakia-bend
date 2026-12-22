@@ -115,6 +115,8 @@ ModelSpec modelFromJson(const QJsonObject &o)
     m.reasoningKnown = o.value("reasoning_efforts"_L1).isArray();
     m.reasoningEfforts = toLowerList(readStringList(o, "reasoning_efforts"_L1, {}));
     m.reasoningMandatory = readBool(o, "reasoning_mandatory"_L1, false);
+    m.api = readString(o, "api"_L1, QString()).trimmed().toLower();
+    m.decisionThreshold = qBound(0.0, readDouble(o, "decision_threshold"_L1, 0.5), 1.0);
     return m;
 }
 
@@ -139,6 +141,14 @@ QJsonObject modelToJson(const ModelSpec &m, QJsonObject base)
         base.insert("reasoning_mandatory"_L1, true);
     else
         base.remove("reasoning_mandatory"_L1);
+    if (m.api.isEmpty())
+        base.remove("api"_L1);
+    else
+        base.insert("api"_L1, m.api);
+    if (m.isDecisionModel())
+        base.insert("decision_threshold"_L1, m.decisionThreshold);
+    else
+        base.remove("decision_threshold"_L1);
     return base;
 }
 
@@ -356,6 +366,17 @@ AppConfig AppConfig::fromJson(const QJsonObject &root)
     c.judgeOptions = root.contains("judge_options"_L1)
                          ? judgeOptionsFromJson(root.value("judge_options"_L1).toArray())
                          : defaultJudgeOptions(c.providerKind());
+    // Файл отпреди Decision съдиите (judge_options_revision < 2) получава веднъж вариантите с
+    // "api": "decisions" от шаблона (напр. Gemini Decision 2), ако ги няма. После ревизията е 2 и
+    // изтрит от потребителя вариант не се връща.
+    if (root.contains("judge_options"_L1) && readInt(root, "judge_options_revision"_L1, 1) < 2) {
+        for (const JudgeOption &option : defaultJudgeOptions(c.providerKind())) {
+            const bool present = std::any_of(c.judgeOptions.cbegin(), c.judgeOptions.cend(),
+                                             [&option](const JudgeOption &o) { return o.model.id == option.model.id; });
+            if (option.model.isDecisionModel() && !present)
+                c.judgeOptions << option;
+        }
+    }
 
     // Файл без "web_search.params" (напр. създаден преди търсенето) получава параметрите на
     // доставчика; изрично {} означава „без търсене“.
@@ -459,6 +480,7 @@ QJsonObject AppConfig::toJson() const
         judgeObject.remove("pinned"_L1);  // по подразбиране — ModelChecker избира
     root.insert("judge"_L1, judgeObject);
     root.insert("judge_options"_L1, judgeOptionsToJson(judgeOptions, root.value("judge_options"_L1).toArray()));
+    root.insert("judge_options_revision"_L1, 2);
 
     QJsonObject search = root.value("web_search"_L1).toObject();
     search.remove("roles"_L1);  // заменено от "searcher" (едно търсене за всички worker-и)
@@ -838,6 +860,30 @@ QString AppConfig::responsesUrl() const
     while (base.endsWith(u'/'))
         base.chop(1);
     return base + "/responses"_L1;
+}
+
+QString AppConfig::decisionsUrl() const
+{
+    QString base = provider.baseUrl.trimmed();
+    while (base.endsWith(u'/'))
+        base.chop(1);
+    return base + "/decisions"_L1;
+}
+
+ModelSpec AppConfig::baselineModel() const
+{
+    if (!judge.isDecisionModel())
+        return judge;
+    for (const JudgeOption &option : judgeOptions) {
+        if (!option.model.isDecisionModel())
+            return option.model;
+    }
+    if (recommendations.value("applied"_L1).toBool()) {
+        const ModelSpec recommended = modelFromJson(recommendations.value("judge"_L1).toObject());
+        if (recommended.isValid() && !recommended.isDecisionModel())
+            return recommended;
+    }
+    return judge;  // няма с какво друго — сравнението ще е с цената на самия Decision модел
 }
 
 QString AppConfig::apiKeyFromEnvironment() const
